@@ -213,6 +213,7 @@ public class CompressionService extends Service {
     }
 
     private void onComplete(FFmpegSession session, VideoItem v, Quality q, String outPath, String storeUri) {
+        if (sessionId == session.getSessionId()) sessionId = -1;
         ReturnCode rc = session.getReturnCode();
         if (ReturnCode.isSuccess(rc)) {
             attempts = 0;
@@ -221,6 +222,7 @@ public class CompressionService extends Service {
             if (outBytes <= 0) {
                 // Never report success from a missing/unreadable output; keep the content URI when it exists.
                 Log.w(TAG, "Output could not be verified");
+                App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
                 Result failed = Result.of(Result.Type.FAILED, v, q);
                 failed.error = "The compressed file could not be verified. Check the output folder before trying again.";
                 failed.outUri = storeUri;
@@ -235,6 +237,7 @@ public class CompressionService extends Service {
                 return;
             }
             if (storeUri != null && !publishSingle(storeUri)) {
+                App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
                 Result failed = Result.of(Result.Type.FAILED, v, q);
                 failed.error = "The compressed file was created but could not be published to the gallery.";
                 failed.outUri = storeUri;

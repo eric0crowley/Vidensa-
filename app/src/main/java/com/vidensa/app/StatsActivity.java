@@ -301,7 +301,9 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
             wrap.addView(act, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 0));
             share.setOnClickListener(v -> {
                 if (r.compressedDeleted) { Ui.toast(this, "File not found"); return; }
-                Intent s = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, outputUri(r))
+                Uri content = outputUri(r);
+                Intent s = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, content)
+                        .setClipData(android.content.ClipData.newUri(getContentResolver(), "Compressed video", content))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(Intent.createChooser(s, "Share via"));
             });
