@@ -18,6 +18,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.util.Log;
 import android.widget.Toast;
 import com.arthenica.ffmpegkit.FFmpegKit;
@@ -29,7 +30,10 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Port of Proton's CompressionService (foreground dataSync, single job, retry ladder, 97% auto-cancel). */
 public class CompressionService extends Service {
@@ -55,6 +59,9 @@ public class CompressionService extends Service {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinkedBlockingQueue<Object[]> queue = new LinkedBlockingQueue<>();
+    private final ExecutorService completionExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vidensa-completion"); t.setDaemon(true); return t;
+    });
     private PowerManager.WakeLock wakeLock;
     private int attempts;                 // P
     private volatile boolean autoCancelled; // L (service field)
@@ -79,12 +86,15 @@ public class CompressionService extends Service {
         c.startForegroundService(i);
     }
 
-    /** Cancel button: nativeFFmpegCancel(sessionId) then stop after 3 s. */
+    /** Cancel this FFmpeg session, then force-stop only if it is still the active session after 3 s. */
     public static void cancelByUser() {
-        long id = sessionId;
-        if (id >= 0) FFmpegKit.cancel(id);
+        final long cancelledSession = sessionId;
+        if (cancelledSession >= 0) FFmpegKit.cancel(cancelledSession);
         CompressionService s = instance;
-        if (s != null) s.main.postDelayed(s::stop, 3000);
+        if (s != null) s.main.postDelayed(() -> {
+            // A queued/restarted job may have started during the grace period; never stop that newer work.
+            if (instance == s && sessionId == cancelledSession) s.stop();
+        }, 3000);
     }
 
     @Override public void onCreate() {
@@ -167,18 +177,25 @@ public class CompressionService extends Service {
             try {
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.MediaColumns.DISPLAY_NAME, q.v);
-                cv.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, BatchPlanner.mimeFor(v.ext));
                 cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Fmt.relativeOutDir());
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
                 Uri u = getContentResolver().insert(MediaStore.Video.Media.getContentUri("external_primary"), cv);
                 if (u != null) { storeUri[0] = u.toString(); out = FFmpegKitConfig.getSafParameterForWrite(this, u); }
-            } catch (Exception e) { Log.w(TAG, "MediaStore insert failed", e); }
+            } catch (Exception e) {
+                if (BuildConfig.DEBUG) Log.w(TAG, "MediaStore insert failed", e);
+                else Log.w(TAG, "MediaStore insert failed: " + e.getClass().getSimpleName());
+            }
         }
         final List<String> args = Cmd.build(in, out, v.ext, v.durationSec, q);
         if (BuildConfig.DEBUG) Log.d(TAG, "ffmpeg " + Cmd.join(args));
         final long originalKb = v.sizeKb;
 
         FFmpegSession s = FFmpegKit.executeWithArgumentsAsync(args.toArray(new String[0]),
-                session -> main.post(() -> onComplete(session, v, q, outPath, storeUri[0])),
+                session -> {
+                    try { completionExecutor.execute(() -> onComplete(session, v, q, outPath, storeUri[0])); }
+                    catch (RejectedExecutionException e) { Log.w(TAG, "completion skipped after service shutdown"); }
+                },
                 log -> {},
                 (Statistics st) -> {
                     int pct = Policy.percent(st.getTime(), v.durationSec);
@@ -199,23 +216,37 @@ public class CompressionService extends Service {
         ReturnCode rc = session.getReturnCode();
         if (ReturnCode.isSuccess(rc)) {
             attempts = 0;
-            String path = outPath;
-            if (storeUri != null) path = resolvePath(storeUri, outPath);
-            File f = new File(path);
-            if (Policy.finalTooBig(f.length() / 1000, v.sizeKb, q, Prefs.allowSizeIncrease())) {
-                // Safety net (Vidensa addition): the live 97% check can miss the last chunk on very short videos.
+            String path = storeUri == null ? outPath : resolvePath(storeUri);
+            long outBytes = storeUri == null ? new File(outPath).length() : querySize(storeUri);
+            if (outBytes <= 0) {
+                // Never report success from a missing/unreadable output; keep the content URI when it exists.
+                Log.w(TAG, "Output could not be verified");
+                Result failed = Result.of(Result.Type.FAILED, v, q);
+                failed.error = "The compressed file could not be verified. Check the output folder before trying again.";
+                failed.outUri = storeUri;
+                deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
+            }
+            if (Policy.finalTooBig(outBytes / 1000, v.sizeKb, q, Prefs.allowSizeIncrease())) {
+                // Safety net: the live 97% check can miss the last chunk on very short videos.
                 Log.i(TAG, "Final output not smaller than original -> keep original");
                 deletePartial(q, path, storeUri);
                 deliver(Result.of(Result.Type.OPTIMAL, v, q));
                 finish();
                 return;
             }
+            if (storeUri != null && !publishSingle(storeUri)) {
+                Result failed = Result.of(Result.Type.FAILED, v, q);
+                failed.error = "The compressed file was created but could not be published to the gallery.";
+                failed.outUri = storeUri;
+                deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
+            }
             Result r = Result.of(Result.Type.SUCCESS, v, q);
             r.outPath = path;
-            r.outKb = f.length() / 1000;
-            int[] wh = dims(path);
+            r.outUri = storeUri;
+            r.outKb = outBytes / 1000;
+            int[] wh = dims(path, storeUri);
             r.outW = wh[0]; r.outH = wh[1];
-            MediaScannerConnection.scanFile(this, new String[]{path}, new String[]{"video/*"}, null);
+            if (path != null) MediaScannerConnection.scanFile(this, new String[]{path}, new String[]{"video/*"}, null);
             notifyDone("Compression Successful", v.name);
             if (v.sizeKb > 0) {
                 double saving = 100.0 - (r.outKb * 100.0 / v.sizeKb);
@@ -256,11 +287,45 @@ public class CompressionService extends Service {
 
     private static String tail(String s) { return s.length() > 4000 ? s.substring(s.length() - 4000) : s; }
 
-    private String resolvePath(String uri, String fallback) {
+    private String resolvePath(String uri) {
         try (Cursor c = getContentResolver().query(Uri.parse(uri), new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                String path = c.getString(0);
+                if (path != null && !path.isEmpty()) return path;
+            }
         } catch (Exception ignored) {}
-        return fallback;
+        return null; // Scoped storage may intentionally expose no filesystem path; retain/use the content URI.
+    }
+
+    private long querySize(String uri) {
+        Uri u = Uri.parse(uri);
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                long size = c.getLong(0);
+                if (size > 0) return size;
+            }
+        } catch (Exception ignored) {}
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(u, "r")) {
+            if (pfd != null && pfd.getStatSize() > 0) return pfd.getStatSize();
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private boolean publishSingle(String value) {
+        Uri uri = Uri.parse(value);
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (getContentResolver().update(uri, cv, null, null) > 0) return true;
+            try (Cursor c = getContentResolver().query(uri,
+                    new String[]{MediaStore.MediaColumns.IS_PENDING}, null, null, null)) {
+                return c != null && c.moveToFirst() && (c.isNull(0) || c.getInt(0) == 0);
+            }
+        } catch (Exception e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "publish failed", e);
+            else Log.w(TAG, "publish failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     /** j(): delete incomplete output. Never touches the original. */
@@ -269,13 +334,18 @@ public class CompressionService extends Service {
             if (q.J && storeUri != null && Build.VERSION.SDK_INT >= 30) getContentResolver().delete(Uri.parse(storeUri), null, null);
             else //noinspection ResultOfMethodCallIgnored
                 new File(outPath).delete();
-        } catch (Exception e) { Log.w(TAG, "incomplete_file_delete_failed", e); }
+        } catch (Exception e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "incomplete_file_delete_failed", e);
+            else Log.w(TAG, "incomplete output cleanup failed: " + e.getClass().getSimpleName());
+        }
     }
 
-    static int[] dims(String path) {
+    private int[] dims(String path, String uri) {
         MediaMetadataRetriever m = new MediaMetadataRetriever();
         try {
-            m.setDataSource(path);
+            if (path != null && new File(path).canRead()) m.setDataSource(path);
+            else if (uri != null) m.setDataSource(this, Uri.parse(uri));
+            else return new int[]{-1, -1};
             int w = Integer.parseInt(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             int h = Integer.parseInt(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             String rot = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
@@ -287,7 +357,7 @@ public class CompressionService extends Service {
 
     private void deliver(Result r) {
         synchronized (results) { results.add(r); }
-        Listener l = listener; if (l != null) l.onResult(r);
+        main.post(() -> { Listener l = listener; if (l != null) l.onResult(r); });
     }
 
     private void finish() {
@@ -295,12 +365,15 @@ public class CompressionService extends Service {
         finished = true;
         App.reloadVideos = true;
         App.prefs().edit().remove(Prefs.VIDEO).remove(Prefs.QUALITY).apply();
-        Listener l = listener; if (l != null) l.onFinished();
-        stop();
+        main.post(() -> {
+            try { Listener l = listener; if (l != null) l.onFinished(); }
+            finally { stop(); }
+        });
     }
 
     /** l() */
     private void stop() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post(this::stop); return; }
         running = false;
         sessionId = -1;
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
@@ -315,6 +388,7 @@ public class CompressionService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        completionExecutor.shutdown(); // finish queued completion bookkeeping without blocking the main thread
         if (instance == this) instance = null;
         super.onDestroy();
     }

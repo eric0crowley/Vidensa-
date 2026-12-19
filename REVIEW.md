@@ -78,5 +78,8 @@
 - The queue now persists an `outputReady` checkpoint after a successful encode and before publication. On restart, the worker verifies and republishes that output instead of encoding the same item again; failed publication can be retried without re-encoding. Unknown/zero output size is not counted as a successful compression.
 - Release packaging no longer falls back to the debug signing key; APK/AAB packaging requires the configured private keystore.
 - Full FFmpeg commands and media-path-bearing failure logs are now debug-build-only; release logs use concise failure categories.
+- Single-file fallback output now uses the correct MediaStore MIME and `IS_PENDING` protocol. Success depends on a verifiable positive byte count and confirmed publication; results retain a content URI if scoped storage exposes no filesystem path. Playback, sharing, compare, thumbnails, and deletion handle URI-backed results.
+- Single-file completion work (provider queries, metadata, cleanup and retry decisions) now runs on a serial background executor; UI callbacks are marshalled back to the main thread. The delayed cancel guard is tied to the canceled FFmpeg session so it cannot stop a newer queued job.
+- Batch queue loading and interrupted-output cleanup were moved off the main thread, and progress updates now use a precomputed item-index map rather than searching the entire queue each time.
 
 Validation caveat: this workspace has no Java/JDK executable, so Gradle tests, lint, and APK packaging could not be rerun here. These changes still require build verification and fault-injection/device testing, especially AtomicFile recovery, MediaStore publication returning zero/throwing, and interrupted queue recovery.

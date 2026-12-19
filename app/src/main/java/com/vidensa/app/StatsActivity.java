@@ -230,7 +230,7 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
         th.setBackground(Ui.round(this, 0xFF1C1640, 14)); th.setClipToOutline(true);
         tf.addView(th, Ui.flp(Ui.MATCH, Ui.MATCH, 0));
         if (ok) {
-            Thumbs.load(th, null, r.outPath);
+            Thumbs.load(th, r.outUri, r.outPath);
             ImageView play = new ImageView(this); play.setImageDrawable(Icons.of(this, Icons.PLAY, 0xFFFFFFFF, 26));
             tf.addView(play, Ui.flp(Ui.dp(this, 28), Ui.dp(this, 28), Gravity.CENTER));
             tf.setOnClickListener(v -> play(r));
@@ -242,7 +242,7 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
         info.addView(n);
         String sub = Fmt.mmss(r.video.durationSec) + (ok && r.outH > 0 ? " \u2022 " + Math.min(r.outW, r.outH) + "p" : "");
         info.addView(Ui.text(this, sub, 13, Brand.ON_SURFACE_VARIANT), Ui.lpm(this, Ui.WRAP, Ui.WRAP, 0, 3, 0, 0));
-        if (ok) {
+        if (ok && r.outPath != null) {
             TextView full = Ui.text(this, "View full path", 13, Brand.ACCENT_LIGHT);
             full.setPaddingRelative(0, Ui.dp(this, 4), 0, 0);
             full.setOnClickListener(v -> Ui.dialog(this).setTitle("Full compressed file path").setMessage(r.outPath)
@@ -301,12 +301,12 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
             wrap.addView(act, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 0));
             share.setOnClickListener(v -> {
                 if (r.compressedDeleted) { Ui.toast(this, "File not found"); return; }
-                Intent s = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, fileUri(r.outPath))
+                Intent s = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, outputUri(r))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(Intent.createChooser(s, "Share via"));
             });
             cmp.setOnClickListener(v -> startActivity(new Intent(this, CompareActivity.class)
-                    .putExtra("originalUri", r.video.uri).putExtra("compressedPath", r.outPath)
+                    .putExtra("originalUri", r.video.uri).putExtra("compressedPath", r.outPath).putExtra("compressedUri", r.outUri)
                     .putExtra("originalFileSize", r.video.sizeKb).putExtra("compressedFileSize", r.outKb)));
             more.setOnClickListener(v -> {
                 PopupMenu m = new PopupMenu(this, more);
@@ -342,10 +342,11 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
     }
 
     private Uri fileUri(String path) { return FileProvider.getUriForFile(this, getPackageName() + ".provider", new File(path)); }
+    private Uri outputUri(Result r) { return r.outUri != null ? Uri.parse(r.outUri) : fileUri(r.outPath); }
 
     private void play(Result r) {
         try {
-            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(fileUri(r.outPath), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(outputUri(r), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(i, "Play using:"));
         } catch (Exception e) { Ui.toast(this, "No app found to play video"); }
     }
@@ -353,10 +354,17 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
     private void confirmDeleteCompressed(Result r, View thumb) {
         Ui.dialog(this).setTitle("Warning").setMessage("Are you sure you want to delete the compressed video?\n\nNOTE: This action cannot be reversed")
                 .setPositiveButton("Delete", (x, y) -> {
-                    File f = new File(r.outPath);
-                    if (f.delete() || !f.exists()) {
+                    boolean deleted = false;
+                    try {
+                        if (r.outUri != null) deleted = getContentResolver().delete(Uri.parse(r.outUri), null, null) > 0;
+                        else {
+                            File f = new File(r.outPath);
+                            deleted = f.delete() || !f.exists();
+                            if (deleted) MediaScannerConnection.scanFile(this, new String[]{r.outPath}, null, null);
+                        }
+                    } catch (Exception ignored) {}
+                    if (deleted) {
                         r.compressedDeleted = true;
-                        MediaScannerConnection.scanFile(this, new String[]{r.outPath}, null, null);
                         thumb.setAlpha(0.3f); thumb.setOnClickListener(null);
                         Ui.toast(this, "Deleted");
                     } else Ui.toast(this, "Unable to delete file");

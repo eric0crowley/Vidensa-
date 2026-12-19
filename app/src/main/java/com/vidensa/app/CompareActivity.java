@@ -25,12 +25,14 @@ public class CompareActivity extends AppCompatActivity {
         super.onCreate(s);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         String ou = getIntent().getStringExtra("originalUri"), cp = getIntent().getStringExtra("compressedPath");
+        String cu = getIntent().getStringExtra("compressedUri");
         long os = getIntent().getLongExtra("originalFileSize", 0), cs = getIntent().getLongExtra("compressedFileSize", 0);
-        if (ou == null || cp == null) { finish(); return; }
+        if (ou == null || (cp == null && cu == null)) { finish(); return; }
         LinearLayout col = Ui.vbox(this);
         col.addView(Ui.header(this, "Compare", null));
         a = new ExoPlayer.Builder(this).build(); b = new ExoPlayer.Builder(this).build();
-        a.setMediaItem(MediaItem.fromUri(Uri.parse(ou))); b.setMediaItem(MediaItem.fromUri(Uri.fromFile(new File(cp))));
+        a.setMediaItem(MediaItem.fromUri(Uri.parse(ou)));
+        b.setMediaItem(MediaItem.fromUri(cu != null ? Uri.parse(cu) : Uri.fromFile(new File(cp))));
         a.prepare(); b.prepare();
         col.addView(panel("Original", os, a), Ui.lp(Ui.MATCH, 0, 1f));
         col.addView(panel("Compressed", cs, b), Ui.lp(Ui.MATCH, 0, 1f));

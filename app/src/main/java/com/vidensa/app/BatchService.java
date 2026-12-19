@@ -30,6 +30,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -67,6 +68,7 @@ public class BatchService extends Service {
     private Thread worker;
     private Batch batch;
     private final Map<String, Uri> dirCache = new HashMap<>();
+    private final Map<Batch.Item, Integer> itemIndices = new IdentityHashMap<>();
     private long lastNotify, lastUi;
 
     // ------------------------------------------------------------ control API
@@ -102,18 +104,31 @@ public class BatchService extends Service {
             return START_NOT_STICKY;
         }
         if (worker != null && worker.isAlive()) { pendingRestart = true; return START_STICKY; }
-        batch = BatchStore.load(this);
-        if (batch == null) {
-            if (BatchStore.lastError() != null) post("Queue could not be restored", BatchStore.lastError());
-            shutdown(); return START_NOT_STICKY;
-        }
-        if (batch.isFinished() || (intent == null && batch.paused)) { shutdown(); return START_NOT_STICKY; }
-        for (String orphan : batch.resetInterrupted()) deleteQuietly(Uri.parse(orphan));
-        batch.paused = false; batch.cancelled = false; batch.pauseNote = null;
-        if (!BatchStore.save(this, batch)) { post("Queue could not be saved", BatchStore.lastError()); shutdown(); return START_NOT_STICKY; }
         running = true;
         try { wakeLock.acquire(6 * 3_600_000L); } catch (Exception ignored) {}
-        worker = new Thread(this::loop, "vidensa-batch");
+        // Queue deserialization and orphan deletion can touch large files; keep them off the main thread.
+        worker = new Thread(() -> {
+            batch = BatchStore.load(this);
+            if (batch == null) {
+                if (BatchStore.lastError() != null) post("Queue could not be restored", BatchStore.lastError());
+                main.post(this::shutdown);
+                return;
+            }
+            if (batch.isFinished() || (intent == null && batch.paused)) {
+                main.post(this::shutdown);
+                return;
+            }
+            itemIndices.clear();
+            for (int i = 0; i < batch.items.size(); i++) itemIndices.put(batch.items.get(i), i);
+            for (String orphan : batch.resetInterrupted()) deleteQuietly(Uri.parse(orphan));
+            batch.paused = false; batch.cancelled = false; batch.pauseNote = null;
+            if (!BatchStore.save(this, batch)) {
+                post("Queue could not be saved", BatchStore.lastError());
+                main.post(this::shutdown);
+                return;
+            }
+            loop();
+        }, "vidensa-batch-start");
         worker.start();
         return START_STICKY;
     }
@@ -527,8 +542,8 @@ public class BatchService extends Service {
         long now = System.currentTimeMillis();
         if (now - lastUi > 250) {
             lastUi = now;
-            int idx = batch.items.indexOf(it);
-            main.post(() -> { for (Listener l : listeners) { l.onItemChanged(idx); l.onBatchChanged(); } });
+            Integer idx = itemIndices.get(it);
+            if (idx != null) main.post(() -> { for (Listener l : listeners) { l.onItemChanged(idx); l.onBatchChanged(); } });
         }
         updateNotification(false);
     }
