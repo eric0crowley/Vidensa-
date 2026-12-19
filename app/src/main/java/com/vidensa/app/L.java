@@ -269,7 +269,7 @@ public final class L {
         p("Already optimal", "از قبل بهینه است"); p("Already Optimal", "از قبل بهینه است");
         p("Compression failed", "فشرده‌سازی ناموفق بود"); p("Compression Failed", "فشرده‌سازی ناموفق بود");
         p("Compression was cancelled.", "فشرده‌سازی لغو شد.");
-        p("Finishing the previous compressed file first", "ابتدا انتشار فایل فشردهٔ قبلی را کامل می‌کنیم");
+        p("The previous output must be published first. The new job was not queued; start it again afterward.", "ابتدا باید خروجی قبلی در گالری منتشر شود. کار جدید در صف قرار نگرفت؛ پس از آن دوباره آغازش کنید.");
         p("The compressed file could not be verified. Check the output folder before trying again.", "اعتبار فایل فشرده تأیید نشد. پیش از تلاش دوباره پوشهٔ خروجی را بررسی کنید.");
         p("Could not safely record the finished output; compression was not reported as successful.", "ثبت امن خروجی کامل‌شده ممکن نشد؛ فشرده‌سازی موفق اعلام نشد.");
         p("The compressed file was created but could not be published to the gallery. Tap to retry publication.", "فایل فشرده ساخته شد اما در گالری منتشر نشد. برای تلاش دوباره بزنید.");

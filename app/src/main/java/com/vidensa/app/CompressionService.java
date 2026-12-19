@@ -77,7 +77,7 @@ public class CompressionService extends Service {
     /** iu0.t(video, quality) */
     public static void start(Context c, VideoItem v, Quality q) {
         if (App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null) != null) {
-            Toast.makeText(c, L.t("Finishing the previous compressed file first"), Toast.LENGTH_LONG).show();
+            Toast.makeText(c, L.t("The previous output must be published first. The new job was not queued; start it again afterward."), Toast.LENGTH_LONG).show();
             retryPendingPublish(c);
             return;
         }
