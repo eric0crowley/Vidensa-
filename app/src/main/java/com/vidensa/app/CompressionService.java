@@ -129,12 +129,18 @@ public class CompressionService extends Service {
             // Restarted by the system after a kill: restore from prefs (START_STICKY recovery)
             v = Prefs.decode(App.prefs().getString(Prefs.VIDEO, null));
             q = Prefs.decode(App.prefs().getString(Prefs.QUALITY, null));
-            if (v == null || q == null) { stop(); return START_NOT_STICKY; }
+            if (v == null || q == null) {
+                discardIncompletePendingOutput();
+                stop(); return START_NOT_STICKY;
+            }
             boolean outputReady = App.prefs().getBoolean(Prefs.SINGLE_OUTPUT_READY, false)
                     && App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null) != null;
             if (!outputReady) {
                 int n = App.prefs().getInt(v.uri, 0);
-                if (n >= Policy.KILL_RETRY_LIMIT) { stop(); return START_NOT_STICKY; }
+                if (n >= Policy.KILL_RETRY_LIMIT) {
+                    discardIncompletePendingOutput();
+                    stop(); return START_NOT_STICKY;
+                }
                 App.prefs().edit().putInt(v.uri, n + 1).apply();
                 final int shown = n + 1;
                 main.post(() -> Toast.makeText(this, "App killed. Retrying compression... (" + shown + ")", Toast.LENGTH_LONG).show());
@@ -364,6 +370,14 @@ public class CompressionService extends Service {
             else App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
         }
         deliver(r); finish();
+    }
+
+    private void discardIncompletePendingOutput() {
+        if (App.prefs().getBoolean(Prefs.SINGLE_OUTPUT_READY, false)) return;
+        String uri = App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null);
+        if (uri == null) return;
+        try { getContentResolver().delete(Uri.parse(uri), null, null); } catch (Exception ignored) {}
+        clearPendingOutput(uri);
     }
 
     private void clearPendingOutput(String uri) {
