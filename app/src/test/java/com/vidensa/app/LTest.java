@@ -15,6 +15,12 @@ public class LTest {
         assertEquals("شروع: ۴ ویدیو + ۹ فایل", L.t("Start · 4 videos + 9 files"));
         assertEquals("تلاش دوباره برای انتشار در گالری", L.t("Retry gallery publishing"));
         assertEquals("ابتدا انتشار فایل فشردهٔ قبلی را کامل می‌کنیم", L.t("Finishing the previous compressed file first"));
+        assertEquals("فایل فشرده ساخته شد اما در گالری منتشر نشد. برای تلاش دوباره بزنید.",
+                L.t("The compressed file was created but could not be published to the gallery. Tap to retry publication."));
+        assertEquals("فایل فشرده در گالری منتشر نشد. برای تلاش دوباره بزنید.",
+                L.t("The compressed file could not be published to the gallery. Tap to retry."));
+        assertEquals("اعتبار فایل فشرده تأیید نشد. پیش از تلاش دوباره پوشهٔ خروجی را بررسی کنید.",
+                L.t("The compressed file could not be verified. Check the output folder before trying again."));
     }
     @Test public void segmentsAndLines() {
         assertEquals("۳٫۲ مگابایت · در حال فشرده‌سازی…", L.t("3.2 MB · compressing…"));

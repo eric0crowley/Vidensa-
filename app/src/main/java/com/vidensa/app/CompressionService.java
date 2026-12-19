@@ -56,6 +56,7 @@ public class CompressionService extends Service {
     public static final List<Result> results = new ArrayList<>();
     public static volatile boolean finished;
     private static volatile long sessionId = -1;
+    private static volatile long jobGeneration;
     private static CompressionService instance;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -99,11 +100,12 @@ public class CompressionService extends Service {
     /** Cancel this FFmpeg session, then force-stop only if it is still the active session after 3 s. */
     public static void cancelByUser() {
         final long cancelledSession = sessionId;
+        final long cancelledGeneration = jobGeneration;
         if (cancelledSession >= 0) FFmpegKit.cancel(cancelledSession);
         CompressionService s = instance;
         if (s != null) s.main.postDelayed(() -> {
             // A queued/restarted job may have started during the grace period; never stop that newer work.
-            if (instance == s && sessionId == cancelledSession) s.stop();
+            if (instance == s && jobGeneration == cancelledGeneration && sessionId == cancelledSession) s.stop();
         }, 3000);
     }
 
@@ -152,6 +154,7 @@ public class CompressionService extends Service {
             finished = false;
             if (App.prefs().getBoolean(Prefs.SINGLE_OUTPUT_READY, false)) {
                 final VideoItem recoverVideo = v; final Quality recoverQuality = q; final String recoverUri = pendingUri;
+                jobGeneration++;
                 running = true; finished = false;
                 try { wakeLock.acquire(3_540_000L); } catch (Exception ignored) {}
                 completionExecutor.execute(() -> completePendingOutput(recoverVideo, recoverQuality, recoverUri));
@@ -195,6 +198,7 @@ public class CompressionService extends Service {
     private void next() {
         Object[] job = queue.poll();
         if (job == null) return;
+        jobGeneration++;
         final VideoItem v = (VideoItem) job[0];
         final Quality q = (Quality) job[1];
         running = true;
