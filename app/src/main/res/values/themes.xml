@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="VidensaTheme" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">#7C5CFF</item>
+        <item name="colorPrimaryVariant">#5B3FE0</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#9D85FF</item>
+        <item name="colorSecondaryVariant">#9D85FF</item>
+        <item name="colorOnSecondary">#07051A</item>
+        <item name="colorControlActivated">#9D85FF</item>
+        <item name="colorAccent">#9D85FF</item>
+        <item name="colorSurface">#140F2E</item>
+        <item name="colorOnSurface">#F1EEFF</item>
+        <item name="colorError">#FF6B7A</item>
+        <item name="android:colorBackground">#07051A</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">#F1EEFF</item>
+        <item name="android:textColorSecondary">#A9A3C9</item>
+        <item name="alertDialogTheme">@style/VidensaDialog</item>
+        <item name="bottomSheetDialogTheme">@style/VidensaSheet</item>
+    </style>
+    <style name="VidensaDialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="colorPrimary">#9D85FF</item>
+        <item name="colorAccent">#9D85FF</item>
+        <item name="android:textColorPrimary">#F1EEFF</item>
+        <item name="android:textColorSecondary">#A9A3C9</item>
+    </style>
+    <style name="VidensaSheet" parent="ThemeOverlay.MaterialComponents.BottomSheetDialog">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="android:navigationBarColor">#140F2E</item>
+        <item name="bottomSheetStyle">@style/VidensaSheetStyle</item>
+    </style>
+    <style name="VidensaSheetStyle" parent="Widget.MaterialComponents.BottomSheet.Modal">
+        <item name="backgroundTint">#F2140F2E</item>
+        <item name="shapeAppearanceOverlay">@style/VidensaSheetShape</item>
+    </style>
+    <style name="VidensaSheetShape" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">28dp</item>
+        <item name="cornerSizeTopRight">28dp</item>
+    </style>
+</resources>

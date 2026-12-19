@@ -1,0 +1,25 @@
+# Android / Gradle build output
+.gradle/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local signing material and secrets
+*.jks
+*.keystore
+keystore.properties
+**/Vidensa-keystore/
+
+# IDE and OS files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Release artifacts and locally downloaded source bundles
+*.apk
+*.aab
+Vidensa-*-source.zip
+google_drive/
