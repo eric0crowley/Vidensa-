@@ -29,7 +29,7 @@ keyAlias=your-key-alias
 keyPassword=your-key-password
 ```
 
-If no release keystore is configured, Gradle uses the local debug key for the release variant. Do not distribute that build as a production release. Never commit signing keys or passwords.
+Release packaging fails closed if the keystore, store password, alias, or key password is missing, or if the keystore file cannot be found. The release variant never falls back to the debug key. Never commit signing keys or passwords.
 
 ## Project notes
 

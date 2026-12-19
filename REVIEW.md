@@ -70,3 +70,12 @@
 - ۱۹ تست واحد، همه موفق: برابری با Proton (۲۱٬۰۵۶ حالت)، Policy، برنامه‌ریز صف (شامل بازیابی بعد از کرش) و لایهٔ فارسی (ترجمه، رقم‌ها، دست‌نخوردن نام فایل).
 - رندر ۱۶ صفحه (فارسی و انگلیسی) و بررسی خودکار متن‌های ترجمه‌نشده.
 - Android Lint: صفر خطا.
+
+## Reliability hardening (current branch changes)
+
+- Queue persistence now uses Android `AtomicFile`, synchronizes the file descriptor before commit, and reports save failures. The batch worker refuses to start encoding/copying an item when its output URI cannot first be persisted. Queue corruption is surfaced rather than silently treated as an empty queue.
+- Album output is not marked successful until `IS_PENDING=0` is confirmed either by an updated row count or by reading the persisted row state. A publication failure is marked failed instead of `DONE`.
+- Release packaging no longer falls back to the debug signing key; APK/AAB packaging requires the configured private keystore.
+- Full FFmpeg commands and media-path-bearing failure logs are now debug-build-only; release logs use concise failure categories.
+
+Validation caveat: this workspace has no Java/JDK executable, so Gradle tests, lint, and APK packaging could not be rerun here. These changes still require build verification and fault-injection/device testing, especially AtomicFile recovery, MediaStore publication returning zero/throwing, and interrupted queue recovery.

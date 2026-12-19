@@ -174,7 +174,7 @@ public class CompressionService extends Service {
             } catch (Exception e) { Log.w(TAG, "MediaStore insert failed", e); }
         }
         final List<String> args = Cmd.build(in, out, v.ext, v.durationSec, q);
-        Log.i(TAG, "ffmpeg " + Cmd.join(args));
+        if (BuildConfig.DEBUG) Log.d(TAG, "ffmpeg " + Cmd.join(args));
         final long originalKb = v.sizeKb;
 
         FFmpegSession s = FFmpegKit.executeWithArgumentsAsync(args.toArray(new String[0]),
@@ -243,7 +243,8 @@ public class CompressionService extends Service {
             next();
             return;
         }
-        Log.w(TAG, "Compression Failed\n" + tail(log));
+        if (BuildConfig.DEBUG) Log.w(TAG, "Compression Failed\n" + tail(log));
+        else Log.w(TAG, "Compression failed: " + Policy.classify(log));
         App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
         deletePartial(q, outPath, storeUri);
         Result r = Result.of(Result.Type.FAILED, v, q);

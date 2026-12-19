@@ -103,10 +103,14 @@ public class BatchService extends Service {
         }
         if (worker != null && worker.isAlive()) { pendingRestart = true; return START_STICKY; }
         batch = BatchStore.load(this);
-        if (batch == null || batch.isFinished() || (intent == null && batch.paused)) { shutdown(); return START_NOT_STICKY; }
+        if (batch == null) {
+            if (BatchStore.lastError() != null) post("Queue could not be restored", BatchStore.lastError());
+            shutdown(); return START_NOT_STICKY;
+        }
+        if (batch.isFinished() || (intent == null && batch.paused)) { shutdown(); return START_NOT_STICKY; }
         for (String orphan : batch.resetInterrupted()) deleteQuietly(Uri.parse(orphan));
         batch.paused = false; batch.cancelled = false; batch.pauseNote = null;
-        BatchStore.save(this, batch);
+        if (!BatchStore.save(this, batch)) { post("Queue could not be saved", BatchStore.lastError()); shutdown(); return START_NOT_STICKY; }
         running = true;
         try { wakeLock.acquire(6 * 3_600_000L); } catch (Exception ignored) {}
         worker = new Thread(this::loop, "vidensa-batch");
@@ -137,12 +141,20 @@ public class BatchService extends Service {
                 if (k < 0) break;
                 Batch.Item it = batch.items.get(k);
                 it.status = Batch.Item.RUNNING; it.progress = 0; it.note = null;
-                save(); ui(k, true);
+                if (!save()) {
+                    it.status = Batch.Item.WAITING;
+                    batch.paused = true;
+                    stopRequest = STOP_PAUSE;
+                    post("Queue could not be saved", BatchStore.lastError());
+                    break;
+                }
+                ui(k, true);
                 try {
                     if (it.isVideo) compress(it);
                     else copyItem(it, Batch.Item.COPIED, null);
                 } catch (Throwable t) {
-                    Log.w(TAG, "item failed", t);
+                    if (BuildConfig.DEBUG) Log.w(TAG, "item failed", t);
+                    else Log.w(TAG, "item failed: " + t.getClass().getSimpleName());
                     if (it.status == Batch.Item.RUNNING) { it.status = Batch.Item.FAILED; it.note = "Unexpected error"; }
                 }
                 if (it.status == Batch.Item.RUNNING) {          // interrupted by pause / cancel / skip
@@ -205,7 +217,10 @@ public class BatchService extends Service {
             h = parse(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             rot = parse(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
             durMs = parse(m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-        } catch (Exception e) { Log.w(TAG, "probe failed " + it.name, e); }
+        } catch (Exception e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "probe failed " + it.name, e);
+            else Log.w(TAG, "video probe failed: " + e.getClass().getSimpleName());
+        }
         finally { try { m.release(); } catch (Exception ignored) {} }
         if (w <= 0 || h <= 0 || durMs <= 0) { notSmaller(it, Batch.Item.FAILED, "Not a readable video"); return; }
         if (rot == 90 || rot == 270) { int t = w; w = h; h = t; }
@@ -228,10 +243,17 @@ public class BatchService extends Service {
             Uri outUri = createOutput(it, BatchPlanner.mimeFor(it.ext), outName(it));
             if (outUri == null) { notSmaller(it, Batch.Item.FAILED, "Can't write to the destination folder"); return; }
             it.outUri = outUri.toString();
-            save();     // so a crash/kill mid-encode can delete this partial file on resume
+            if (!save()) {
+                deleteOut(outUri);
+                it.outUri = null;
+                it.status = Batch.Item.FAILED;
+                it.note = "Could not save queue before encoding";
+                post("Queue could not be saved", BatchStore.lastError());
+                return;
+            }
             String out = FFmpegKitConfig.getSafParameterForWrite(this, outUri);
             List<String> args = Cmd.build(in, out, it.ext, durSec, q);
-            Log.i(TAG, "ffmpeg " + Cmd.join(args));
+            if (BuildConfig.DEBUG) Log.d(TAG, "ffmpeg " + Cmd.join(args));
 
             final boolean[] auto = {false};
             final CountDownLatch done = new CountDownLatch(1);
@@ -245,7 +267,7 @@ public class BatchService extends Service {
                         int pct = Math.max(0, Math.min(100, Policy.percent(st.getTime(), durSec)));
                         if (!auto[0] && Policy.shouldAutoCancel(st.getSize() / 1000, origKb, fq, Prefs.allowSizeIncrease())) {
                             auto[0] = true;
-                            Log.i(TAG, "auto-cancel (already optimal) " + it.name);
+                            Log.i(TAG, "auto-cancel (already optimal)");
                             FFmpegKit.cancel(st.getSessionId());
                         }
                         it.progress = pct;
@@ -262,7 +284,13 @@ public class BatchService extends Service {
                 if (Policy.finalTooBig(outBytes / 1000, sizeKb, q, Prefs.allowSizeIncrease())) {
                     deleteOut(outUri); notSmaller(it, Batch.Item.OPTIMAL, "Already optimal"); return;
                 }
-                publish(outUri);
+                if (!publish(outUri)) {
+                    deleteOut(outUri);
+                    it.outUri = null; it.outBytes = 0; it.progress = 100;
+                    it.status = Batch.Item.FAILED;
+                    it.note = "Could not publish output";
+                    return;
+                }
                 it.outBytes = outBytes; it.progress = 100; it.status = Batch.Item.DONE;
                 return;
             }
@@ -279,7 +307,8 @@ public class BatchService extends Service {
                 it.progress = 0;
                 continue;
             }
-            Log.w(TAG, "failed " + it.name + "\n" + (log.length() > 3000 ? log.substring(log.length() - 3000) : log));
+            if (BuildConfig.DEBUG) Log.w(TAG, "failed " + it.name + "\n" + (log.length() > 3000 ? log.substring(log.length() - 3000) : log));
+            else Log.w(TAG, "item failed: " + Policy.classify(log));
             notSmaller(it, Batch.Item.FAILED, Policy.message(Policy.classify(log), it.ext).split("\n")[0]);
             return;
         }
@@ -305,7 +334,15 @@ public class BatchService extends Service {
         if (batch.mode != Batch.MODE_TREE) { it.status = Batch.Item.SKIPPED; it.note = "Not a video"; return; }
         Uri out = createOutput(it, it.mime == null ? "application/octet-stream" : it.mime, it.name);
         if (out == null) { it.status = Batch.Item.FAILED; it.note = "Can't write to the destination folder"; return; }
-        it.outUri = out.toString(); save();
+        it.outUri = out.toString();
+        if (!save()) {
+            deleteOut(out);
+            it.outUri = null;
+            it.status = Batch.Item.FAILED;
+            it.note = "Could not save queue before copying";
+            post("Queue could not be saved", BatchStore.lastError());
+            return;
+        }
         ContentResolver cr = getContentResolver();
         long total = Math.max(1, it.sizeBytes), done = 0;
         boolean ok = false;
@@ -318,7 +355,10 @@ public class BatchService extends Service {
                 it.progress = (int) Math.min(100, done * 100 / total); uiProgress(it);
             }
             ok = stopRequest == STOP_NONE;
-        } catch (Exception e) { Log.w(TAG, "copy failed " + it.name, e); }
+        } catch (Exception e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "copy failed " + it.name, e);
+            else Log.w(TAG, "copy failed: " + e.getClass().getSimpleName());
+        }
         if (!ok) {
             deleteOut(out); it.outUri = null;
             if (stopRequest == STOP_NONE) { it.status = Batch.Item.FAILED; it.note = "Copy failed"; }
@@ -394,10 +434,23 @@ public class BatchService extends Service {
         return null;
     }
 
-    private void publish(Uri out) {
-        if (batch.mode != Batch.MODE_ALBUM) return;
-        try { ContentValues cv = new ContentValues(); cv.put(MediaStore.MediaColumns.IS_PENDING, 0); getContentResolver().update(out, cv, null, null); }
-        catch (Exception e) { Log.w(TAG, "publish", e); }
+    /** Publish an album item and confirm it is no longer pending before reporting success. */
+    private boolean publish(Uri out) {
+        if (batch.mode != Batch.MODE_ALBUM) return true;
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (getContentResolver().update(out, cv, null, null) > 0) return true;
+            // Providers may report zero for an already-published row. Verify actual state rather than assuming failure.
+            try (Cursor c = getContentResolver().query(out,
+                    new String[]{MediaStore.MediaColumns.IS_PENDING}, null, null, null)) {
+                return c != null && c.moveToFirst() && (c.isNull(0) || c.getInt(0) == 0);
+            }
+        } catch (Exception e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "publish failed", e);
+            else Log.w(TAG, "publish failed: " + e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private void deleteQuietly(Uri u) {
@@ -425,7 +478,7 @@ public class BatchService extends Service {
     private static int parse(String s) { try { return s == null ? 0 : (int) Long.parseLong(s.trim()); } catch (Exception e) { return 0; } }
 
     // ------------------------------------------------------------ state, UI, notifications
-    private void save() { BatchStore.save(this, batch); }
+    private boolean save() { return BatchStore.save(this, batch); }
 
     private void ui(int index, boolean force) {
         main.post(() -> { for (Listener l : listeners) { l.onItemChanged(index); l.onBatchChanged(); } });

@@ -295,7 +295,18 @@ public class BatchSetupActivity extends AppCompatActivity {
         // videos first so the important work finishes early, files after
         b.items.sort((x, y) -> x.isVideo == y.isVideo ? 0 : x.isVideo ? -1 : 1);
         Batch old = BatchStore.load(this);
-        BatchStore.save(this, b);
+        if (old == null && BatchStore.lastError() != null) {
+            Ui.dialog(this).setTitle("Saved queue could not be read")
+                    .setMessage(BatchStore.lastError() + ". The existing queue was preserved; clear or recover it before starting a new folder.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        if (!BatchStore.save(this, b)) {
+            Ui.dialog(this).setTitle("Queue could not be saved")
+                    .setMessage(BatchStore.lastError() + ". Free some storage and try again.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
         if (old != null) BatchStore.releaseTrees(this, old, b);
         BatchService.start(this);
         startActivity(new Intent(this, BatchActivity.class));

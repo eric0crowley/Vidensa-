@@ -35,7 +35,8 @@ android {
         release {
             minifyEnabled false          // FFmpegKit uses JNI reflection; keep classes intact
             debuggable false
-            signingConfig ks['storeFile'] ? signingConfigs.release : signingConfigs.debug
+            // Never fall back to the public/debug certificate for a release artifact.
+            if (ks['storeFile']) signingConfig signingConfigs.release
         }
     }
     lint { abortOnError false; checkReleaseBuilds false }
@@ -52,6 +53,19 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
     testImplementation 'androidx.test:core:1.6.1'
+}
+
+// A release APK/AAB must be signed with the owner's private key; fail closed if it is unavailable.
+def verifyReleaseSigning = tasks.register('verifyReleaseSigning') {
+    doLast {
+        def required = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+        def missing = required.findAll { !ks[it] }
+        if (!missing.isEmpty()) throw new GradleException("Release signing is not configured (missing: ${missing.join(', ')}). See README.md.")
+        if (!project.file(ks['storeFile'].toString()).isFile()) throw new GradleException("Release keystore not found: ${ks['storeFile']}")
+    }
+}
+tasks.configureEach {
+    if (name == 'packageRelease' || name == 'bundleRelease') dependsOn verifyReleaseSigning
 }
 
 tasks.withType(Test).configureEach {

@@ -175,7 +175,8 @@ public class BatchActivity extends AppCompatActivity implements BatchService.Lis
                 cancelBtn.setText("Retry " + failed + " failed");
                 cancelBtn.setOnClickListener(v -> {
                     if (CompressionService.running) { Ui.toastLong(this, "Another compression is still running, please wait for it to complete"); return; }
-                    batch.retry(false); BatchStore.save(this, batch);
+                    batch.retry(false);
+                    if (!BatchStore.save(this, batch)) { Ui.toastLong(this, BatchStore.lastError()); return; }
                     BatchService.start(this); adapter.notifyDataSetChanged();
                     pauseBtn.postDelayed(this::bind, 400);
                 });
