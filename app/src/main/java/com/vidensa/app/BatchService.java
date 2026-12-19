@@ -207,6 +207,27 @@ public class BatchService extends Service {
 
     // ------------------------------------------------------------ one video
     private void compress(Batch.Item it) throws Exception {
+        // If the process died after encoding but before publishing/recording DONE, never encode twice.
+        if (it.outputReady && it.outUri != null) {
+            Uri ready = Uri.parse(it.outUri);
+            long readyBytes = querySize(ready);
+            if (readyBytes <= 0) {
+                it.status = Batch.Item.FAILED;
+                it.note = "Finished output could not be verified";
+                return;
+            }
+            if (!publish(ready)) {
+                it.status = Batch.Item.FAILED;
+                it.note = "Could not publish output; retry publication";
+                return;
+            }
+            it.outBytes = readyBytes;
+            it.outputReady = false;
+            it.progress = 100;
+            it.status = Batch.Item.DONE;
+            it.note = null;
+            return;
+        }
         ContentResolver cr = getContentResolver();
         // 1) probe: rotation-corrected size + duration
         int w = 0, h = 0, rot = 0; long durMs = 0;
@@ -281,17 +302,34 @@ public class BatchService extends Service {
 
             if (ReturnCode.isSuccess(rc)) {
                 long outBytes = querySize(outUri);
-                if (Policy.finalTooBig(outBytes / 1000, sizeKb, q, Prefs.allowSizeIncrease())) {
-                    deleteOut(outUri); notSmaller(it, Batch.Item.OPTIMAL, "Already optimal"); return;
-                }
-                if (!publish(outUri)) {
+                if (outBytes <= 0) {
                     deleteOut(outUri);
-                    it.outUri = null; it.outBytes = 0; it.progress = 100;
-                    it.status = Batch.Item.FAILED;
-                    it.note = "Could not publish output";
+                    it.outUri = null; it.outBytes = 0; it.outputReady = false;
+                    it.status = Batch.Item.FAILED; it.note = "Output size could not be verified";
                     return;
                 }
-                it.outBytes = outBytes; it.progress = 100; it.status = Batch.Item.DONE;
+                if (Policy.finalTooBig(outBytes / 1000, sizeKb, q, Prefs.allowSizeIncrease())) {
+                    deleteOut(outUri);
+                    it.outUri = null; it.outBytes = 0; it.outputReady = false;
+                    notSmaller(it, Batch.Item.OPTIMAL, "Already optimal"); return;
+                }
+                it.outBytes = outBytes;
+                it.outputReady = true;
+                if (!save()) {
+                    deleteOut(outUri);
+                    it.outUri = null; it.outBytes = 0; it.outputReady = false;
+                    it.status = Batch.Item.FAILED;
+                    it.note = "Could not save finished output";
+                    post("Queue could not be saved", BatchStore.lastError());
+                    return;
+                }
+                if (!publish(outUri)) {
+                    it.progress = 100;
+                    it.status = Batch.Item.FAILED;
+                    it.note = "Could not publish output; retry publication";
+                    return;
+                }
+                it.outputReady = false; it.progress = 100; it.status = Batch.Item.DONE;
                 return;
             }
             deleteOut(outUri); it.outUri = null;

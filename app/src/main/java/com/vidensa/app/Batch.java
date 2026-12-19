@@ -34,6 +34,8 @@ public final class Batch implements Serializable {
         public int status = WAITING, progress;
         public long outBytes;
         public String outUri, note;
+        /** FFmpeg completed and output bytes were verified; publication can safely be resumed after a crash. */
+        public boolean outputReady;
 
         public boolean isTerminal() { return status >= DONE; }
         public boolean isVideoDone() { return isVideo && (status == DONE); }
@@ -82,8 +84,13 @@ public final class Batch implements Serializable {
     public List<String> resetInterrupted() {
         List<String> orphans = new ArrayList<>();
         for (Item i : items) if (i.status == Item.RUNNING) {
-            if (i.outUri != null) orphans.add(i.outUri);
-            i.status = Item.WAITING; i.progress = 0; i.outUri = null; i.outBytes = 0;
+            if (i.outputReady && i.outUri != null) {
+                // Encoding finished; keep the verified output and resume only its publication.
+                i.status = Item.WAITING; i.progress = 100;
+            } else {
+                if (i.outUri != null) orphans.add(i.outUri);
+                i.status = Item.WAITING; i.progress = 0; i.outUri = null; i.outBytes = 0; i.outputReady = false;
+            }
         }
         return orphans;
     }
@@ -93,7 +100,9 @@ public final class Batch implements Serializable {
         int n = 0;
         for (Item i : items)
             if (i.status == Item.FAILED || (includeSkipped && i.status == Item.SKIPPED)) {
-                i.status = Item.WAITING; i.progress = 0; i.note = null; i.outBytes = 0; i.outUri = null; n++;
+                i.status = Item.WAITING; i.progress = i.outputReady ? 100 : 0; i.note = null;
+                if (!i.outputReady) { i.outBytes = 0; i.outUri = null; }
+                n++;
             }
         if (n > 0) { cancelled = false; finishedAt = 0; }
         return n;

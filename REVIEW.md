@@ -75,6 +75,7 @@
 
 - Queue persistence now uses Android `AtomicFile`, synchronizes the file descriptor before commit, and reports save failures. The batch worker refuses to start encoding/copying an item when its output URI cannot first be persisted. Queue corruption is surfaced rather than silently treated as an empty queue.
 - Album output is not marked successful until `IS_PENDING=0` is confirmed either by an updated row count or by reading the persisted row state. A publication failure is marked failed instead of `DONE`.
+- The queue now persists an `outputReady` checkpoint after a successful encode and before publication. On restart, the worker verifies and republishes that output instead of encoding the same item again; failed publication can be retried without re-encoding. Unknown/zero output size is not counted as a successful compression.
 - Release packaging no longer falls back to the debug signing key; APK/AAB packaging requires the configured private keystore.
 - Full FFmpeg commands and media-path-bearing failure logs are now debug-build-only; release logs use concise failure categories.
 

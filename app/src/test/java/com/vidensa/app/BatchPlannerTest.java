@@ -69,6 +69,27 @@ public class BatchPlannerTest {
         assertEquals(1, c[Batch.N_COMPRESSED]); assertEquals(1, c[Batch.N_RUNNING]); assertEquals(1, c[Batch.N_WAITING]);
     }
 
+    @Test public void crashAfterEncodePreservesOutputForPublicationRetry() {
+        Batch b = new Batch();
+        Batch.Item i = new Batch.Item();
+        i.status = Batch.Item.RUNNING; i.progress = 100; i.outUri = "content://media/verified";
+        i.outBytes = 4096; i.outputReady = true;
+        b.items.add(i);
+
+        assertTrue(b.resetInterrupted().isEmpty());
+        assertEquals(Batch.Item.WAITING, i.status);
+        assertEquals("content://media/verified", i.outUri);
+        assertEquals(4096, i.outBytes);
+        assertTrue(i.outputReady);
+
+        i.status = Batch.Item.FAILED; i.note = "publish failed";
+        assertEquals(1, b.retry(false));
+        assertEquals(Batch.Item.WAITING, i.status);
+        assertEquals("content://media/verified", i.outUri);
+        assertTrue(i.outputReady);
+        assertEquals(100, i.progress);
+    }
+
     @Test public void crashRecoveryAndRetry() {
         Batch b = new Batch();
         Batch.Item a = new Batch.Item(); a.status = Batch.Item.RUNNING; a.progress = 70; a.outUri = "content://x/partial";
