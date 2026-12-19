@@ -40,6 +40,7 @@ public class CompressionService extends Service {
     private static final String TAG = "VidensaService";
     public static final String KEY_VIDEO = "key_video", KEY_QUALITY = "key_quality";
     private static final int FG_ID = 1001;
+    private static final String ACTION_RETRY_PUBLISH = "com.vidensa.app.compression.RETRY_PUBLISH";
 
     /** R */
     public static volatile boolean running;
@@ -74,6 +75,11 @@ public class CompressionService extends Service {
 
     /** iu0.t(video, quality) */
     public static void start(Context c, VideoItem v, Quality q) {
+        if (App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null) != null) {
+            Toast.makeText(c, L.t("Finishing the previous compressed file first"), Toast.LENGTH_LONG).show();
+            retryPendingPublish(c);
+            return;
+        }
         sVideo = v; sQuality = q;
         App.prefs().edit().putString(Prefs.VIDEO, Prefs.encode(v)).putString(Prefs.QUALITY, Prefs.encode(q))
                 .putInt(v.uri, 0).apply();
@@ -84,6 +90,10 @@ public class CompressionService extends Service {
         i.setData(Uri.parse(v.uri));
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         c.startForegroundService(i);
+    }
+
+    public static void retryPendingPublish(Context c) {
+        c.startForegroundService(new Intent(c, CompressionService.class).setAction(ACTION_RETRY_PUBLISH));
     }
 
     /** Cancel this FFmpeg session, then force-stop only if it is still the active session after 3 s. */
@@ -104,6 +114,7 @@ public class CompressionService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (running) return START_STICKY; // Ignore duplicate starts while an encode/publication is already active.
         running = true;
         VideoItem v = null; Quality q = null;
         if (intent != null) {
@@ -119,18 +130,39 @@ public class CompressionService extends Service {
             v = Prefs.decode(App.prefs().getString(Prefs.VIDEO, null));
             q = Prefs.decode(App.prefs().getString(Prefs.QUALITY, null));
             if (v == null || q == null) { stop(); return START_NOT_STICKY; }
-            int n = App.prefs().getInt(v.uri, 0);
-            if (n >= Policy.KILL_RETRY_LIMIT) { stop(); return START_NOT_STICKY; }
-            App.prefs().edit().putInt(v.uri, n + 1).apply();
-            final int shown = n + 1;
-            main.post(() -> Toast.makeText(this, "App killed. Retrying compression... (" + shown + ")", Toast.LENGTH_LONG).show());
+            boolean outputReady = App.prefs().getBoolean(Prefs.SINGLE_OUTPUT_READY, false)
+                    && App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null) != null;
+            if (!outputReady) {
+                int n = App.prefs().getInt(v.uri, 0);
+                if (n >= Policy.KILL_RETRY_LIMIT) { stop(); return START_NOT_STICKY; }
+                App.prefs().edit().putInt(v.uri, n + 1).apply();
+                final int shown = n + 1;
+                main.post(() -> Toast.makeText(this, "App killed. Retrying compression... (" + shown + ")", Toast.LENGTH_LONG).show());
+            }
             sVideo = v; sQuality = q;
+        }
+        String pendingUri = App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null);
+        if (pendingUri != null) {
+            finished = false;
+            if (App.prefs().getBoolean(Prefs.SINGLE_OUTPUT_READY, false)) {
+                final VideoItem recoverVideo = v; final Quality recoverQuality = q; final String recoverUri = pendingUri;
+                running = true; finished = false;
+                try { wakeLock.acquire(3_540_000L); } catch (Exception ignored) {}
+                completionExecutor.execute(() -> completePendingOutput(recoverVideo, recoverQuality, recoverUri));
+                return START_STICKY;
+            }
+            // The service died before FFmpeg confirmed success: discard the incomplete pending row, then retry.
+            try { getContentResolver().delete(Uri.parse(pendingUri), null, null); } catch (Exception ignored) {}
+            clearPendingOutput(pendingUri);
+        } else if (ACTION_RETRY_PUBLISH.equals(intent == null ? null : intent.getAction())) {
+            stop(); return START_NOT_STICKY;
         }
         queue.clear();
         queue.add(new Object[]{v, q});
         try { wakeLock.acquire(3_540_000L); } catch (Exception ignored) {}
         attempts = 0;
-        next();
+        finished = false;
+        completionExecutor.execute(this::next);
         return START_STICKY;
     }
 
@@ -181,7 +213,13 @@ public class CompressionService extends Service {
                 cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Fmt.relativeOutDir());
                 cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
                 Uri u = getContentResolver().insert(MediaStore.Video.Media.getContentUri("external_primary"), cv);
-                if (u != null) { storeUri[0] = u.toString(); out = FFmpegKitConfig.getSafParameterForWrite(this, u); }
+                if (u != null) {
+                    String value = u.toString();
+                    if (App.prefs().edit().putString(Prefs.SINGLE_OUTPUT_URI, value)
+                            .putBoolean(Prefs.SINGLE_OUTPUT_READY, false).commit()) {
+                        storeUri[0] = value; out = FFmpegKitConfig.getSafParameterForWrite(this, u);
+                    } else getContentResolver().delete(u, null, null);
+                }
             } catch (Exception e) {
                 if (BuildConfig.DEBUG) Log.w(TAG, "MediaStore insert failed", e);
                 else Log.w(TAG, "MediaStore insert failed: " + e.getClass().getSimpleName());
@@ -220,12 +258,12 @@ public class CompressionService extends Service {
             String path = storeUri == null ? outPath : resolvePath(storeUri);
             long outBytes = storeUri == null ? new File(outPath).length() : querySize(storeUri);
             if (outBytes <= 0) {
-                // Never report success from a missing/unreadable output; keep the content URI when it exists.
                 Log.w(TAG, "Output could not be verified");
+                deletePartial(q, outPath, storeUri);
+                clearPendingOutput(storeUri);
                 App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
                 Result failed = Result.of(Result.Type.FAILED, v, q);
                 failed.error = "The compressed file could not be verified. Check the output folder before trying again.";
-                failed.outUri = storeUri;
                 deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
             }
             if (Policy.finalTooBig(outBytes / 1000, v.sizeKb, q, Prefs.allowSizeIncrease())) {
@@ -236,28 +274,24 @@ public class CompressionService extends Service {
                 finish();
                 return;
             }
-            if (storeUri != null && !publishSingle(storeUri)) {
-                App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
-                Result failed = Result.of(Result.Type.FAILED, v, q);
-                failed.error = "The compressed file was created but could not be published to the gallery.";
-                failed.outUri = storeUri;
-                deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
+            if (storeUri != null) {
+                if (!App.prefs().edit().putBoolean(Prefs.SINGLE_OUTPUT_READY, true).commit()) {
+                    deletePartial(q, path, storeUri); clearPendingOutput(storeUri);
+                    App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
+                    Result failed = Result.of(Result.Type.FAILED, v, q);
+                    failed.error = "Could not safely record the finished output; compression was not reported as successful.";
+                    deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
+                }
+                if (!publishSingle(storeUri)) {
+                    App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
+                    Result failed = Result.of(Result.Type.FAILED, v, q);
+                    failed.error = "The compressed file was created but could not be published to the gallery. Tap to retry publication.";
+                    failed.outUri = storeUri;
+                    deliver(failed); notifyDone("Compression Failed", v.name); finish(); return;
+                }
+                clearPendingOutput(storeUri);
             }
-            Result r = Result.of(Result.Type.SUCCESS, v, q);
-            r.outPath = path;
-            r.outUri = storeUri;
-            r.outKb = outBytes / 1000;
-            int[] wh = dims(path, storeUri);
-            r.outW = wh[0]; r.outH = wh[1];
-            if (path != null) MediaScannerConnection.scanFile(this, new String[]{path}, new String[]{"video/*"}, null);
-            notifyDone("Compression Successful", v.name);
-            if (v.sizeKb > 0) {
-                double saving = 100.0 - (r.outKb * 100.0 / v.sizeKb);
-                if (saving > 70) App.prefs().edit().putInt(Prefs.EXCELLENT_COUNT, App.prefs().getInt(Prefs.EXCELLENT_COUNT, 0) + 1).apply();
-                else App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
-            }
-            deliver(r);
-            finish();
+            completeSuccess(v, q, path, storeUri, outBytes);
             return;
         }
         if (ReturnCode.isCancel(rc)) {
@@ -286,6 +320,57 @@ public class CompressionService extends Service {
         notifyDone("Compression Failed", v.name);
         deliver(r);
         finish();
+    }
+
+    private void completePendingOutput(VideoItem v, Quality q, String outputUri) {
+        long bytes = querySize(outputUri);
+        if (bytes <= 0) {
+            deliverPendingFailure(v, q, outputUri, "The finished output could not be verified yet. Tap to retry.");
+            return;
+        }
+        if (Policy.finalTooBig(bytes / 1000, v.sizeKb, q, Prefs.allowSizeIncrease())) {
+            try { getContentResolver().delete(Uri.parse(outputUri), null, null); } catch (Exception ignored) {}
+            clearPendingOutput(outputUri);
+            deliver(Result.of(Result.Type.OPTIMAL, v, q));
+            finish();
+            return;
+        }
+        if (!publishSingle(outputUri)) {
+            deliverPendingFailure(v, q, outputUri, "The compressed file could not be published to the gallery. Tap to retry.");
+            return;
+        }
+        String path = resolvePath(outputUri);
+        clearPendingOutput(outputUri);
+        completeSuccess(v, q, path, outputUri, bytes);
+    }
+
+    private void deliverPendingFailure(VideoItem v, Quality q, String outputUri, String message) {
+        App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
+        Result failed = Result.of(Result.Type.FAILED, v, q);
+        failed.error = message; failed.outUri = outputUri;
+        deliver(failed); notifyDone("Compression Failed", v.name); finish();
+    }
+
+    private void completeSuccess(VideoItem v, Quality q, String path, String uri, long bytes) {
+        Result r = Result.of(Result.Type.SUCCESS, v, q);
+        r.outPath = path; r.outUri = uri; r.outKb = bytes / 1000;
+        int[] wh = dims(path, uri);
+        r.outW = wh[0]; r.outH = wh[1];
+        if (path != null) MediaScannerConnection.scanFile(this, new String[]{path}, new String[]{"video/*"}, null);
+        notifyDone("Compression Successful", v.name);
+        if (v.sizeKb > 0) {
+            double saving = 100.0 - (r.outKb * 100.0 / v.sizeKb);
+            if (saving > 70) App.prefs().edit().putInt(Prefs.EXCELLENT_COUNT, App.prefs().getInt(Prefs.EXCELLENT_COUNT, 0) + 1).apply();
+            else App.prefs().edit().putBoolean(Prefs.EVER_FAILED, true).apply();
+        }
+        deliver(r); finish();
+    }
+
+    private void clearPendingOutput(String uri) {
+        if (uri == null) return;
+        if (uri.equals(App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null))) {
+            App.prefs().edit().remove(Prefs.SINGLE_OUTPUT_URI).remove(Prefs.SINGLE_OUTPUT_READY).commit();
+        }
     }
 
     private static String tail(String s) { return s.length() > 4000 ? s.substring(s.length() - 4000) : s; }
@@ -334,8 +419,10 @@ public class CompressionService extends Service {
     /** j(): delete incomplete output. Never touches the original. */
     private void deletePartial(Quality q, String outPath, String storeUri) {
         try {
-            if (q.J && storeUri != null && Build.VERSION.SDK_INT >= 30) getContentResolver().delete(Uri.parse(storeUri), null, null);
-            else //noinspection ResultOfMethodCallIgnored
+            if (q.J && storeUri != null && Build.VERSION.SDK_INT >= 30) {
+                getContentResolver().delete(Uri.parse(storeUri), null, null);
+                clearPendingOutput(storeUri);
+            } else //noinspection ResultOfMethodCallIgnored
                 new File(outPath).delete();
         } catch (Exception e) {
             if (BuildConfig.DEBUG) Log.w(TAG, "incomplete_file_delete_failed", e);
@@ -367,7 +454,8 @@ public class CompressionService extends Service {
         if (!queue.isEmpty()) { next(); return; }
         finished = true;
         App.reloadVideos = true;
-        App.prefs().edit().remove(Prefs.VIDEO).remove(Prefs.QUALITY).apply();
+        if (App.prefs().getString(Prefs.SINGLE_OUTPUT_URI, null) == null)
+            App.prefs().edit().remove(Prefs.VIDEO).remove(Prefs.QUALITY).apply();
         main.post(() -> {
             try { Listener l = listener; if (l != null) l.onFinished(); }
             finally { stop(); }

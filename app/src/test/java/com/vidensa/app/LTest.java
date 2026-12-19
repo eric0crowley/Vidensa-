@@ -13,6 +13,8 @@ public class LTest {
         assertEquals("فشرده‌سازی ۳ از ۱۰", L.t("Compressing 3 of 10"));
         assertEquals("حدود ۱ ساعت و ۵ دقیقه مانده", L.t("~1 h 5 min left"));
         assertEquals("شروع: ۴ ویدیو + ۹ فایل", L.t("Start · 4 videos + 9 files"));
+        assertEquals("تلاش دوباره برای انتشار در گالری", L.t("Retry gallery publishing"));
+        assertEquals("ابتدا انتشار فایل فشردهٔ قبلی را کامل می‌کنیم", L.t("Finishing the previous compressed file first"));
     }
     @Test public void segmentsAndLines() {
         assertEquals("۳٫۲ مگابایت · در حال فشرده‌سازی…", L.t("3.2 MB · compressing…"));

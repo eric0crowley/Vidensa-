@@ -261,6 +261,11 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
                     ? "This video is already well compressed. Compressing it further would make the file larger, so we kept your original."
                     : (r.error == null ? "" : r.error);
             card.addView(Ui.text(this, msg, 14, Brand.ON_BG), Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 14, 0, 0));
+            if (r.outUri != null) {
+                TextView retryPublish = Ui.secondary(this, "Retry gallery publishing");
+                retryPublish.setOnClickListener(v -> CompressionService.retryPendingPublish(this));
+                card.addView(retryPublish, Ui.lpm(this, Ui.MATCH, Ui.WRAP, 0, 10, 0, 0));
+            }
         }
         wrap.addView(card);
 

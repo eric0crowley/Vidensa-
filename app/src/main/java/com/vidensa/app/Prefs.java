@@ -16,6 +16,8 @@ public final class Prefs {
     public static final String PREVIEW_DIALOG_SHOWN = "preview_dialog_shown";// false
     public static final String VIDEO = "video";                              // crash-retry payload
     public static final String QUALITY = "quality";
+    public static final String SINGLE_OUTPUT_URI = "single_output_uri";
+    public static final String SINGLE_OUTPUT_READY = "single_output_ready";
     public static final String EXCELLENT_COUNT = "excellent_compressions_count";
     public static final String EVER_FAILED = "ever_failed";
 
