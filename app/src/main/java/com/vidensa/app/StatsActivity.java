@@ -307,10 +307,7 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
             share.setOnClickListener(v -> {
                 if (r.compressedDeleted) { Ui.toast(this, "File not found"); return; }
                 Uri content = outputUri(r);
-                Intent s = new Intent(Intent.ACTION_SEND).setType("video/*").putExtra(Intent.EXTRA_STREAM, content)
-                        .setClipData(android.content.ClipData.newUri(getContentResolver(), "Compressed video", content))
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(s, "Share via"));
+                startActivity(Intent.createChooser(buildShareIntent(getContentResolver(), content), "Share via"));
             });
             cmp.setOnClickListener(v -> startActivity(new Intent(this, CompareActivity.class)
                     .putExtra("originalUri", r.video.uri).putExtra("compressedPath", r.outPath).putExtra("compressedUri", r.outUri)
@@ -350,6 +347,14 @@ public class StatsActivity extends AppCompatActivity implements CompressionServi
 
     private Uri fileUri(String path) { return FileProvider.getUriForFile(this, getPackageName() + ".provider", new File(path)); }
     private Uri outputUri(Result r) { return r.outUri != null ? Uri.parse(r.outUri) : fileUri(r.outPath); }
+
+    static Intent buildShareIntent(android.content.ContentResolver resolver, Uri content) {
+        Intent share = new Intent(Intent.ACTION_SEND).setType("video/*");
+        share.putExtra(Intent.EXTRA_STREAM, content);
+        share.setClipData(ClipData.newUri(resolver, "Compressed video", content));
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return share;
+    }
 
     private void play(Result r) {
         try {
