@@ -16,7 +16,7 @@ Vidensa is an Android video-compression app with batch-folder processing, config
 ./gradlew lint
 ```
 
-Open this directory in Android Studio to build, run, and inspect the app. Release builds are non-debuggable. The release signing key is intentionally **not** included in this repository; configure signing locally as described below before producing a distributable release.
+Open this directory in Android Studio to build, run, and inspect the app. Debug builds use application ID `com.vidensa.app.debug`, so they can be installed alongside the production app without replacing it. The CI workflow uploads a debug APK and SHA-256 checksum for device testing (artifact retention: 14 days). Release builds are non-debuggable. The release signing key is intentionally **not** included in this repository; configure signing locally as described below before producing a distributable release.
 
 ## Release signing
 
