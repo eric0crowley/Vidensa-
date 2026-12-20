@@ -30,7 +30,28 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@v6
 
       - name: Run tests, lint, and build debug APK
-        run: ./gradlew test lint assembleDebug --no-daemon
+        shell: bash
+        run: |
+          set +e
+          ./gradlew test lint assembleDebug --no-daemon --stacktrace > "$RUNNER_TEMP/gradle-validation.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/gradle-validation.log"
+          if [ "$result" -ne 0 ]; then
+            {
+              echo '### Gradle validation failure (last 120 lines)'
+              echo '```text'
+              tail -n 120 "$RUNNER_TEMP/gradle-validation.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            python3 - "$RUNNER_TEMP/gradle-validation.log" <<'PY'
+          import pathlib, sys
+          lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          message = "\n".join(lines[-60:])
+          message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Gradle validation output::{message}")
+          PY
+            exit "$result"
+          fi
