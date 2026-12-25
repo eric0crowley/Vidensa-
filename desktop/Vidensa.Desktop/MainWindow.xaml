@@ -1,0 +1,85 @@
+<Window x:Class="Vidensa.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Vidensa — Video Compressor" Height="760" Width="1120" MinHeight="620" MinWidth="900"
+        Background="{StaticResource PageBackground}" Foreground="{StaticResource TextBrush}"
+        WindowStartupLocation="CenterScreen">
+  <Grid Margin="24">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <Grid Grid.Row="0" Margin="4,0,4,18">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock x:Name="TitleText" Text="VIDENSA" FontSize="26" FontWeight="Bold" />
+        <TextBlock x:Name="SubtitleText" Text="Video compression, made simple" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+        <Button x:Name="LicenseButton" Content="Licenses" Click="LicenseButton_Click" MinWidth="88" />
+        <Button x:Name="LanguageButton" Content="فارسی" Click="LanguageButton_Click" MinWidth="88" />
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="1" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="12" Margin="0,0,0,12">
+      <DockPanel LastChildFill="False">
+        <TextBlock x:Name="QueueTitle" Text="Queue" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,16,0" DockPanel.Dock="Left" />
+        <Button x:Name="AddFilesButton" Content="Add videos" Click="AddFilesButton_Click" DockPanel.Dock="Left" />
+        <Button x:Name="AddFolderButton" Content="Add folder" Click="AddFolderButton_Click" DockPanel.Dock="Left" />
+        <Button x:Name="ClearButton" Content="Clear" Click="ClearButton_Click" DockPanel.Dock="Right" />
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Row="2" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="8" Margin="0,0,0,12">
+      <DataGrid x:Name="QueueGrid" AutoGenerateColumns="False" CanUserAddRows="False" IsReadOnly="True"
+                HeadersVisibility="Column" GridLinesVisibility="Horizontal" Background="{StaticResource PanelBackground}"
+                Foreground="{StaticResource TextBrush}" BorderThickness="0" RowBackground="#191428" AlternatingRowBackground="#201A31"
+                HorizontalGridLinesBrush="{StaticResource BorderBrush}" SelectionMode="Single">
+        <DataGrid.Columns>
+          <DataGridTextColumn x:Name="FileColumn" Header="Video" Binding="{Binding FileName}" Width="2*" />
+          <DataGridTextColumn x:Name="StateColumn" Header="Status" Binding="{Binding StateText}" Width="*" />
+          <DataGridTextColumn x:Name="ProgressColumn" Header="Progress" Binding="{Binding ProgressText}" Width="110" />
+          <DataGridTextColumn x:Name="OutputColumn" Header="Output" Binding="{Binding OutputName}" Width="2*" />
+        </DataGrid.Columns>
+      </DataGrid>
+    </Border>
+
+    <Border Grid.Row="3" Background="{StaticResource PanelBackground}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="14" Padding="14" Margin="0,0,0,12">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock x:Name="QualityLabel" Text="Resolution" Grid.Row="0" Grid.Column="0" Margin="6,8" />
+        <ComboBox x:Name="QualityCombo" Grid.Row="0" Grid.Column="1" SelectedIndex="0">
+          <ComboBoxItem Content="Original" Tag="0" />
+          <ComboBoxItem Content="Recommended · 720p" Tag="720" />
+          <ComboBoxItem Content="Medium · 480p" Tag="480" />
+          <ComboBoxItem Content="Small · 360p" Tag="360" />
+          <ComboBoxItem Content="240p" Tag="240" />
+        </ComboBox>
+        <TextBlock x:Name="SpeedLabel" Text="Encoding speed" Grid.Row="0" Grid.Column="2" Margin="6,8" />
+        <ComboBox x:Name="SpeedCombo" Grid.Row="0" Grid.Column="3" SelectedIndex="1">
+          <ComboBoxItem Content="Fastest · larger output" Tag="ultrafast" />
+          <ComboBoxItem Content="Balanced" Tag="veryfast" />
+          <ComboBoxItem Content="Smaller · slower" Tag="medium" />
+        </ComboBox>
+
+        <TextBlock x:Name="DestinationLabel" Text="Save to" Grid.Row="1" Grid.Column="0" Margin="6,8" />
+        <TextBox x:Name="OutputFolderBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="4" Padding="8,6" VerticalContentAlignment="Center" />
+        <Button x:Name="BrowseButton" Grid.Row="1" Grid.Column="3" Content="Browse…" Click="BrowseButton_Click" />
+
+        <TextBlock x:Name="StatusText" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Text="Ready" Foreground="{StaticResource MutedBrush}" Margin="6,12,6,2" />
+        <ProgressBar x:Name="OverallProgress" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" Height="10" Margin="8,14,8,4" Minimum="0" Maximum="100" />
+      </Grid>
+    </Border>
+
+    <DockPanel Grid.Row="4" LastChildFill="False">
+      <TextBlock x:Name="FooterText" Text="Files stay on this PC. Processing uses FFmpeg." Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="6" />
+      <Button x:Name="CancelButton" Content="Cancel" Click="CancelButton_Click" IsEnabled="False" DockPanel.Dock="Right" MinWidth="110" />
+      <Button x:Name="StartButton" Content="Start compression" Click="StartButton_Click" DockPanel.Dock="Right" MinWidth="170" Background="#6F51C8" />
+    </DockPanel>
+  </Grid>
+</Window>

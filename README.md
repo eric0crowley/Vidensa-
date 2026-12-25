@@ -38,6 +38,10 @@ Release packaging fails closed if the keystore, store password, alias, or key pa
 - Review notes and known intentional Lint warnings: [REVIEW.md](REVIEW.md)
 - The source-only repository intentionally excludes APKs, generated build output, local SDK configuration, and private signing material.
 
+## Windows desktop preview
+
+A separate native WPF client is being developed at [desktop/](desktop/README.md). It targets Windows 10 22H2+ x64 and the CI workflow publishes a self-contained single-file EXE with an embedded, pinned FFmpeg GPL build. This is an early preview, not feature parity with the Android app; details and current limitations are documented in `desktop/README.md`. Review the GPL notice and source obligations in `desktop/THIRD-PARTY-NOTICES.md` before redistribution.
+
 ## License
 
-The app depends on the GPL-licensed FFmpegKit full-GPL build. Review the dependency and its license obligations before redistributing the app. See the upstream dependency metadata and [FFmpegKit project](https://github.com/arthenica/ffmpeg-kit) for details.
+The Android app depends on the GPL-licensed FFmpegKit full-GPL build. Review the dependency and its license obligations before redistributing the app. See the upstream dependency metadata and [FFmpegKit project](https://github.com/arthenica/ffmpeg-kit) for details.

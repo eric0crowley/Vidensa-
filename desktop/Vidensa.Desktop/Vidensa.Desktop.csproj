@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>Vidensa</AssemblyName>
+    <RootNamespace>Vidensa.Desktop</RootNamespace>
+    <Version>0.1.0-preview.1</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Platforms>x64</Platforms>
+    <Prefer32Bit>false</Prefer32Bit>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="assets\ffmpeg.exe" LogicalName="Vidensa.Desktop.ffmpeg.exe" Condition="Exists('assets\ffmpeg.exe')" />
+    <EmbeddedResource Include="assets\ffprobe.exe" LogicalName="Vidensa.Desktop.ffprobe.exe" Condition="Exists('assets\ffprobe.exe')" />
+    <EmbeddedResource Include="..\THIRD-PARTY-NOTICES.md" LogicalName="Vidensa.Desktop.third-party-notices.md" />
+  </ItemGroup>
+</Project>

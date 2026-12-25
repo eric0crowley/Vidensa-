@@ -1,0 +1,71 @@
+name: Windows desktop build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build single-file Windows x64 preview
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Download and verify pinned FFmpeg GPL tools
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-19-13-21/ffmpeg-N-130314-g0fdbea2f63-win64-gpl.zip'
+          $expected = '562a11def89f9e429c40f1e146dde1ecceaaeb78713900029dc8df4984a55cd0'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-gpl-win64.zip'
+          $expanded = Join-Path $env:RUNNER_TEMP 'ffmpeg-gpl-win64'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "FFmpeg archive hash mismatch. Expected $expected, got $actual" }
+          Expand-Archive -Path $archive -DestinationPath $expanded -Force
+          $ffmpeg = Get-ChildItem -Path $expanded -Filter ffmpeg.exe -File -Recurse | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path $expanded -Filter ffprobe.exe -File -Recurse | Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { throw 'Pinned FFmpeg archive did not contain ffmpeg.exe and ffprobe.exe.' }
+          $assets = Join-Path $env:GITHUB_WORKSPACE 'desktop/Vidensa.Desktop/assets'
+          New-Item -ItemType Directory -Path $assets -Force | Out-Null
+          Copy-Item $ffmpeg.FullName (Join-Path $assets 'ffmpeg.exe')
+          Copy-Item $ffprobe.FullName (Join-Path $assets 'ffprobe.exe')
+
+      - name: Restore and publish self-contained single-file EXE
+        shell: pwsh
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP 'vidensa-publish'
+          dotnet publish desktop/Vidensa.Desktop/Vidensa.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o $publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify package outputs
+        shell: pwsh
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP 'vidensa-publish'
+          $exe = Join-Path $publish 'Vidensa.exe'
+          if (-not (Test-Path $exe)) { throw 'Expected single-file Vidensa.exe was not produced.' }
+          Copy-Item 'desktop/THIRD-PARTY-NOTICES.md' (Join-Path $publish 'THIRD-PARTY-NOTICES.md')
+          (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content (Join-Path $publish 'Vidensa.exe.sha256')
+          Get-Item $exe | Select-Object Name,Length
+
+      - name: Upload Windows preview for evaluation
+        uses: actions/upload-artifact@v7
+        with:
+          name: Vidensa-Windows-x64-preview-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}\vidensa-publish\Vidensa.exe
+            ${{ runner.temp }}\vidensa-publish\Vidensa.exe.sha256
+            ${{ runner.temp }}\vidensa-publish\THIRD-PARTY-NOTICES.md
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

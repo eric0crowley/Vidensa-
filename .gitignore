@@ -23,3 +23,7 @@ Thumbs.db
 *.aab
 Vidensa-*-source.zip
 google_drive/
+
+# Windows desktop build: FFmpeg executables are fetched by CI, never committed
+desktop/Vidensa.Desktop/assets/ffmpeg.exe
+desktop/Vidensa.Desktop/assets/ffprobe.exe
