@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +5,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using WpfMessageBox = System.Windows.MessageBox;
 
 namespace Vidensa.Desktop;
 
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
         using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("Vidensa.Desktop.third-party-notices.md");
         using var reader = stream is null ? null : new StreamReader(stream);
         var notices = reader?.ReadToEnd() ?? (_isPersian ? "فایل اطلاعیهٔ مجوزها در این ساخت موجود نیست." : "Third-party license notices are unavailable in this build.");
-        MessageBox.Show(this, notices, _isPersian ? "مجوزها و اطلاعیه‌ها" : "Licenses and notices", MessageBoxButton.OK, MessageBoxImage.Information);
+        WpfMessageBox.Show(this, notices, _isPersian ? "مجوزها و اطلاعیه‌ها" : "Licenses and notices", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void ApplyLanguage()
@@ -215,5 +216,5 @@ public partial class MainWindow : Window
         return candidate;
     }
 
-    private void ShowError(string title, string body) => MessageBox.Show(this, body, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+    private void ShowError(string title, string body) => WpfMessageBox.Show(this, body, title, MessageBoxButton.OK, MessageBoxImage.Warning);
 }
